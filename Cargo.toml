@@ -1,0 +1,11 @@
+[package]
+name = "lighting-node-data-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+axum = { version = "0.8.8", features = ["default", "macros"] }
+reqwest = { version = "0.13.1", features = ["json"] }
+serde_json = "1.0.149"
+tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread"] }
