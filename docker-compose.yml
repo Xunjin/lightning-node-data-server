@@ -1,0 +1,15 @@
+services:
+  database:
+    image: "postgres:18.1"
+    ports:
+      - "5432:5432"
+    restart: always
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=lightning_data_server_db
+    volumes:
+      - database_data:/var/lib/postgresql
+volumes:
+  database_data:
+    driver: local
