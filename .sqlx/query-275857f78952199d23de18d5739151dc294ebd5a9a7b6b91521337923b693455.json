@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO public.node_rankings (public_key, alias, capacity, first_seen)\n        SELECT * FROM UNNEST($1::VARCHAR[], $2::TEXT[], $3::DECIMAL[], $4::TIMESTAMPTZ[])\n        ON CONFLICT (public_key) DO UPDATE SET\n        alias = EXCLUDED.alias,\n        capacity = EXCLUDED.capacity,\n        first_seen = EXCLUDED.first_seen\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "VarcharArray",
+        "TextArray",
+        "NumericArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "275857f78952199d23de18d5739151dc294ebd5a9a7b6b91521337923b693455"
+}

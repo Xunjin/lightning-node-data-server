@@ -9,10 +9,12 @@ use axum::{
 use reqwest::Client;
 use rust_decimal::{Decimal, dec};
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::{PgPool, PgPoolOptions};
-use sqlx::query;
+use sqlx::{
+    postgres::{PgPool, PgPoolOptions},
+    query, query_as,
+};
 use std::time::Duration;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, serde::timestamp, serde::rfc3339};
 use tokio::{select, time::interval};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -59,8 +61,8 @@ async fn main() -> Result<()> {
     });
 
     let app = Router::new()
-        .route("/nodes", get(fetch_node_rankings))
-        .with_state(client);
+        .route("/nodes", get(get_node_rankings))
+        .with_state(pool.clone());
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await
@@ -71,30 +73,24 @@ async fn main() -> Result<()> {
         .with_graceful_shutdown(async move {
             tokio::signal::ctrl_c()
                 .await
-                .expect("unable to signal interrupt");
+                .expect("Unable to signal interrupt");
             cancel_token.cancel();
         })
         .await?;
     Ok(())
 }
 
-// Added a debug handler for better error messages during development.
-#[debug_handler]
-async fn fetch_node_rankings(
-    State(client): State<Client>,
-) -> Result<Json<Vec<NodeRanking>>, AppError> {
-    let response = client.get(NODE_RANKING_URL).send().await?;
-    let data = response.json::<Vec<NodeRanking>>().await?;
+async fn get_node_rankings(State(pool): State<PgPool>) -> Result<Json<Vec<NodeRanking>>, AppError> {
+    let nodes = query_as!(
+        NodeRanking,
+        r#"
+        SELECT public_key, alias, capacity, first_seen FROM node_rankings
+        "#
+    )
+    .fetch_all(&pool)
+    .await?;
 
-    let corrected_data = data
-        .into_iter()
-        .map(|node| NodeRanking {
-            capacity: node.sats_to_btc(),
-            ..node
-        })
-        .collect();
-
-    Ok(Json(corrected_data))
+    Ok(Json(nodes))
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -103,9 +99,9 @@ struct NodeRanking {
     public_key: String,
     alias: String,
     capacity: Decimal,
-    // #[serde(with = "timestamp")]
-    // first_seen: OffsetDateTime,
-    first_seen: u64,
+    #[serde(serialize_with = "rfc3339::serialize")]
+    #[serde(deserialize_with = "timestamp::deserialize")]
+    first_seen: OffsetDateTime,
 }
 
 // TODO: Write the test for 550.000 sats be 0,00550000 BTC
@@ -131,18 +127,16 @@ async fn save_node_rankings_to_db(nodes: Vec<NodeRanking>, pool: &PgPool) -> any
     let mut first_seens = Vec::new();
 
     for node in nodes {
-        //TODO: Should I really save this as hex data in the database? It can be really unreadable
-        public_keys.push(hex::decode(&node.public_key)?);
+        public_keys.push(node.public_key.clone());
         aliases.push(node.alias.clone());
         capacities.push(node.sats_to_btc());
-        //TODO: Probably I could use serde to do it automagically?!
-        first_seens.push(OffsetDateTime::from_unix_timestamp(node.first_seen as i64)?);
+        first_seens.push(node.first_seen);
     }
 
     query!(
         r#"
         INSERT INTO public.node_rankings (public_key, alias, capacity, first_seen)
-        SELECT * FROM UNNEST($1::BYTEA[], $2::TEXT[], $3::DECIMAL[], $4::TIMESTAMPTZ[])
+        SELECT * FROM UNNEST($1::VARCHAR[], $2::TEXT[], $3::DECIMAL[], $4::TIMESTAMPTZ[])
         ON CONFLICT (public_key) DO UPDATE SET
         alias = EXCLUDED.alias,
         capacity = EXCLUDED.capacity,
