@@ -10,15 +10,16 @@ use rust_decimal::{Decimal, dec};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::query;
-use tokio::select;
 use std::time::Duration;
 use time::OffsetDateTime;
+use tokio::{select, time::interval};
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 const NODE_RANKING_URL: &str = "https://mempool.space/api/v1/lightning/nodes/rankings/connectivity";
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -33,9 +34,9 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    dotenvy::dotenv()?;
+    dotenvy::dotenv().expect(".env file not found");
 
-    let db_connection_str = std::env::var("DATABASE_URL")?;
+    let db_connection_str = std::env::var("DATABASE_URL").expect("unable to find");
 
     let pool = PgPoolOptions::new()
         .max_connections(5)
@@ -45,10 +46,15 @@ async fn main() -> anyhow::Result<()> {
         .expect("can't connect to database");
 
     let client = Client::new();
+    let cancel_token = CancellationToken::new();
 
-    //TODO: Move this in the job_scheduler function with tokio_select! way too many crates already lol
-    let data = fetch_node_rankings_from_url(&client).await?;
-    save_node_rankings_to_db(data, &pool).await?;
+    let job_cancelation_token = cancel_token.clone();
+    let job_pool = pool.clone();
+    let job_client = client.clone();
+
+    tokio::spawn(async move {
+        job_scheduler(job_client, job_pool, job_cancelation_token).await;
+    });
 
     let app = Router::new()
         .route("/nodes", get(fetch_node_rankings))
@@ -56,8 +62,13 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
     tracing::debug!("listening on {}", listener.local_addr().unwrap());
-    axum::serve(listener, app).await?;
-    Ok(())
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            tokio::signal::ctrl_c().await.unwrap();
+            cancel_token.cancel();
+        })
+        .await
+        .unwrap();
 }
 
 // Added a debug handler for better error messages during development.
@@ -67,8 +78,6 @@ async fn fetch_node_rankings(
 ) -> Result<Json<Vec<NodeRanking>>, AppError> {
     let response = client.get(NODE_RANKING_URL).send().await?;
     let data = response.json::<Vec<NodeRanking>>().await?;
-
-    println!("{:?}", data);
 
     let corrected_data = data
         .into_iter()
@@ -87,6 +96,8 @@ struct NodeRanking {
     public_key: String,
     alias: String,
     capacity: Decimal,
+    // #[serde(with = "timestamp")]
+    // first_seen: OffsetDateTime,
     first_seen: u64,
 }
 
@@ -97,15 +108,6 @@ impl NodeRanking {
         capacity.rescale(8);
         capacity
     }
-}
-
-//TODO: Improve conversion between structs, could use custom serde to do it.
-#[derive(Debug)]
-struct NodeRankingDb {
-    public_key: [u8; 33],
-    alias: String,
-    capacity: Decimal,
-    first_seen: u64,
 }
 
 async fn fetch_node_rankings_from_url(client: &Client) -> anyhow::Result<Vec<NodeRanking>> {
@@ -150,14 +152,29 @@ async fn save_node_rankings_to_db(nodes: Vec<NodeRanking>, pool: &PgPool) -> any
     Ok(())
 }
 
-// fn job_scheduler(client: &Client) {
+async fn job_scheduler(client: Client, pool: PgPool, cancel_token: CancellationToken) {
+    let mut timer = interval(Duration::from_secs(10));
 
-//     loop {
-//         select! {
-//             _ =
-//         }
-//     }
-// }
+    loop {
+        select! {
+            _ = cancel_token.cancelled() => {
+                tracing::info!("Graceful shutdown triggered");
+                break;
+            }
+            _ = timer.tick() => {
+                tracing::info!("Running lightning node background job...");
+
+                if let Err(error) = async {
+                    let nodes = fetch_node_rankings_from_url(&client).await?;
+                    save_node_rankings_to_db(nodes, &pool).await?;
+                   Ok::<(), anyhow::Error>(())
+                }.await {
+                    tracing::error!("Failed to run node background job: {}", error);
+                }
+            }
+        }
+    }
+}
 
 // Handles application errors using anyhow, to avoid boilerplate.
 // TODO: This is a wierd mix of anyhow and core::Result, probably need to move to a new module.
