@@ -17,6 +17,8 @@ use std::time::Duration;
 use time::{OffsetDateTime, serde::rfc3339, serde::timestamp};
 use tokio::{select, time::interval};
 use tokio_util::sync::CancellationToken;
+use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 const NODE_RANKING_URL: &str = "https://mempool.space/api/v1/lightning/nodes/rankings/connectivity";
@@ -28,7 +30,6 @@ async fn main() -> Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
                 format!(
                     "{}=debug,tower_http=debug,axum::rejection=trace",
-                    //TODO: Need to improve the logging
                     env!("CARGO_CRATE_NAME")
                 )
                 .into()
@@ -36,8 +37,9 @@ async fn main() -> Result<()> {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
+    tracing::info!("Starting lighting-node-data-server");
 
-    dotenvy::dotenv().context(".env file not found")?;
+    let _ = dotenvy::dotenv();
 
     let db_connection_str =
         std::env::var("DATABASE_URL").expect("unable to find the DATABASE_URL env var");
@@ -63,13 +65,18 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/nodes", get(get_node_rankings))
         .with_state(pool.clone())
-        .fallback(handler_404);
+        .fallback(handler_404)
+        .layer(
+            TraceLayer::new_for_http()
+                .on_request(DefaultOnRequest::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        );
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await
         .context("Unable to bind at the port 3000")?;
 
-    tracing::debug!("listening on {}", listener.local_addr()?);
+    tracing::info!("listening on {}", listener.local_addr()?);
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             tokio::signal::ctrl_c()
@@ -214,7 +221,6 @@ fn test_stats_to_btc() {
 
     let btc = node.sats_to_btc();
 
-    // Validates the conversion logic and format to be show to the user
     assert_eq!(btc, dec!(0.00550000));
     assert_eq!(btc.scale(), 8);
 }
