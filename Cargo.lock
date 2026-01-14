@@ -1090,7 +1090,6 @@ dependencies = [
  "anyhow",
  "axum",
  "dotenvy",
- "hex",
  "reqwest",
  "rust_decimal",
  "serde",

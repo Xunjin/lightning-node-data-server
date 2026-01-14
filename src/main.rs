@@ -1,6 +1,6 @@
 use anyhow::{Context, Error, Result};
 use axum::{
-    Json, Router, debug_handler,
+    Json, Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -14,7 +14,7 @@ use sqlx::{
     query, query_as,
 };
 use std::time::Duration;
-use time::{OffsetDateTime, serde::timestamp, serde::rfc3339};
+use time::{OffsetDateTime, serde::rfc3339, serde::timestamp};
 use tokio::{select, time::interval};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -105,7 +105,6 @@ struct NodeRanking {
     first_seen: OffsetDateTime,
 }
 
-// TODO: Write the test for 550.000 sats be 0,00550000 BTC
 impl NodeRanking {
     pub fn sats_to_btc(&self) -> Decimal {
         let mut capacity = self.capacity / dec!(100_000_000);
@@ -183,8 +182,6 @@ async fn job_scheduler(client: Client, pool: PgPool, cancel_token: CancellationT
     }
 }
 
-// Handles application errors using anyhow, to avoid boilerplate.
-// TODO: This is a wierd mix of anyhow and core::Result, probably need to move to a new module.
 struct AppError(Error);
 
 impl IntoResponse for AppError {
@@ -204,4 +201,59 @@ where
     fn from(err: E) -> Self {
         Self(err.into())
     }
+}
+
+#[test]
+fn test_stats_to_btc() {
+    let node = NodeRanking {
+        public_key: "test_key".into(),
+        alias: "test_node".into(),
+        capacity: dec!(550_000),
+        first_seen: OffsetDateTime::now_utc(),
+    };
+
+    let btc = node.sats_to_btc();
+
+    // Validates the conversion logic and format to be show to the user
+    assert_eq!(btc, dec!(0.00550000));
+    assert_eq!(btc.scale(), 8);
+}
+
+#[test]
+fn test_first_sene_deserialization() {
+    let json = r#"{
+        "publicKey": "writing_json_by_awesome_hands",
+        "alias": "NicePublicKeyCorrectFormatAbove",
+        "capacity": 1202301,
+        "firstSeen": 1768397868
+        }"#;
+    let de_data = serde_json::from_str::<NodeRanking>(json).unwrap();
+
+    assert_eq!(de_data.first_seen.year(), 2026);
+    assert_eq!(de_data.first_seen.month(), time::Month::January);
+    assert_eq!(de_data.first_seen.day(), 14);
+    assert_eq!(de_data.first_seen.hour(), 13);
+    assert_eq!(de_data.first_seen.minute(), 37);
+    assert_eq!(de_data.first_seen.second(), 48);
+}
+
+#[test]
+fn test_first_sene_serialization() {
+    use time::{Date, Month, Time, UtcOffset};
+    let datetime = OffsetDateTime::new_in_offset(
+        Date::from_calendar_date(2026, Month::January, 14).unwrap(),
+        Time::from_hms(13, 37, 48).unwrap(),
+        UtcOffset::from_hms(0, 0, 0).unwrap(),
+    );
+
+    let node = NodeRanking {
+        public_key: "SomeNicePublicKey".into(),
+        alias: "MyNameIsNotImportant".into(),
+        capacity: dec!(100_000_000),
+        first_seen: datetime,
+    };
+
+    let se_data = serde_json::to_string(&node).unwrap();
+
+    assert!(se_data.contains(r#""firstSeen":"2026-01-14T13:37:48Z""#))
 }
