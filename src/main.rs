@@ -117,14 +117,14 @@ async fn handler_404() -> impl IntoResponse {
     (StatusCode::NOT_FOUND, "Not found")
 }
 
-async fn fetch_node_rankings_from_url(client: &Client) -> anyhow::Result<Vec<NodeRanking>> {
+async fn fetch_node_rankings_from_url(client: &Client) -> Result<Vec<NodeRanking>> {
     let response = client.get(NODE_RANKING_URL).send().await?;
     let node_rankings = response.json::<Vec<NodeRanking>>().await?;
 
     Ok(node_rankings)
 }
 
-async fn save_node_rankings_to_db(nodes: Vec<NodeRanking>, pool: &PgPool) -> anyhow::Result<()> {
+async fn save_node_rankings_to_db(nodes: Vec<NodeRanking>, pool: &PgPool) -> Result<()> {
     let mut public_keys = Vec::new();
     let mut aliases = Vec::new();
     let mut capacities = Vec::new();
