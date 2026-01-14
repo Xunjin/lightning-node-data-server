@@ -62,7 +62,8 @@ async fn main() -> Result<()> {
 
     let app = Router::new()
         .route("/nodes", get(get_node_rankings))
-        .with_state(pool.clone());
+        .with_state(pool.clone())
+        .fallback(handler_404);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await
@@ -111,6 +112,10 @@ impl NodeRanking {
         capacity.rescale(8);
         capacity
     }
+}
+
+async fn handler_404() -> impl IntoResponse {
+    (StatusCode::NOT_FOUND, "Not found")
 }
 
 async fn fetch_node_rankings_from_url(client: &Client) -> anyhow::Result<Vec<NodeRanking>> {
