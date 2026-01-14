@@ -1,3 +1,4 @@
+use anyhow::{Context, Error, Result};
 use axum::{
     Json, Router, debug_handler,
     extract::State,
@@ -19,7 +20,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 const NODE_RANKING_URL: &str = "https://mempool.space/api/v1/lightning/nodes/rankings/connectivity";
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<()> {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -34,16 +35,17 @@ async fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    dotenvy::dotenv().expect(".env file not found");
+    dotenvy::dotenv().context(".env file not found")?;
 
-    let db_connection_str = std::env::var("DATABASE_URL").expect("unable to find");
+    let db_connection_str =
+        std::env::var("DATABASE_URL").expect("unable to find the DATABASE_URL env var");
 
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(3))
         .connect(&db_connection_str)
         .await
-        .expect("can't connect to database");
+        .expect("Unable to connect to the database");
 
     let client = Client::new();
     let cancel_token = CancellationToken::new();
@@ -60,15 +62,20 @@ async fn main() {
         .route("/nodes", get(fetch_node_rankings))
         .with_state(client);
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    tracing::debug!("listening on {}", listener.local_addr().unwrap());
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
+        .await
+        .context("Unable to bind at the port 3000")?;
+
+    tracing::debug!("listening on {}", listener.local_addr()?);
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            tokio::signal::ctrl_c().await.unwrap();
+            tokio::signal::ctrl_c()
+                .await
+                .expect("unable to signal interrupt");
             cancel_token.cancel();
         })
-        .await
-        .unwrap();
+        .await?;
+    Ok(())
 }
 
 // Added a debug handler for better error messages during development.
@@ -167,7 +174,8 @@ async fn job_scheduler(client: Client, pool: PgPool, cancel_token: CancellationT
                 if let Err(error) = async {
                     let nodes = fetch_node_rankings_from_url(&client).await?;
                     save_node_rankings_to_db(nodes, &pool).await?;
-                   Ok::<(), anyhow::Error>(())
+
+                   Ok::<(), Error>(())
                 }.await {
                     tracing::error!("Failed to run node background job: {}", error);
                 }
@@ -178,7 +186,7 @@ async fn job_scheduler(client: Client, pool: PgPool, cancel_token: CancellationT
 
 // Handles application errors using anyhow, to avoid boilerplate.
 // TODO: This is a wierd mix of anyhow and core::Result, probably need to move to a new module.
-struct AppError(anyhow::Error);
+struct AppError(Error);
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
@@ -192,7 +200,7 @@ impl IntoResponse for AppError {
 
 impl<E> From<E> for AppError
 where
-    E: Into<anyhow::Error>,
+    E: Into<Error>,
 {
     fn from(err: E) -> Self {
         Self(err.into())
