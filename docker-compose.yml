@@ -10,6 +10,20 @@ services:
     ports:
       - "3000:3000"
     depends_on:
+      init-db:
+        condition: service_completed_successfully
+
+  init-db:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build
+    command: cargo sqlx database setup
+    env_file:
+      - .env
+    ports:
+      - "3000:3000"
+    depends_on:
       database:
         condition: service_healthy
 

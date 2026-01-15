@@ -13,6 +13,7 @@ COPY . .
 
 ENV SQLX_OFFLINE=true
 RUN cargo build --release
+RUN cargo install sqlx-cli --no-default-features --features rustls,postgres
 
 # Runtime
 FROM debian:trixie-slim
