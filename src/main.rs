@@ -37,7 +37,6 @@ async fn main() {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
-    tracing::info!("Starting lighting-node-data-server");
 
     let _ = dotenvy::dotenv();
 
