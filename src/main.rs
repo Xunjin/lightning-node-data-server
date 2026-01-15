@@ -24,7 +24,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 const NODE_RANKING_URL: &str = "https://mempool.space/api/v1/lightning/nodes/rankings/connectivity";
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -74,18 +74,18 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await
-        .context("Unable to bind at the port 3000")?;
+        .context("Unable to bind at the port 3000")
+        .unwrap();
 
-    tracing::info!("listening on {}", listener.local_addr()?);
-    axum::serve(listener, app)
+    tracing::info!("listening on {}", listener.local_addr().unwrap());
+    let _ = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             tokio::signal::ctrl_c()
                 .await
                 .expect("Unable to signal interrupt");
             cancel_token.cancel();
         })
-        .await?;
-    Ok(())
+        .await;
 }
 
 async fn get_node_rankings(State(pool): State<PgPool>) -> Result<Json<Vec<NodeRanking>>, AppError> {
