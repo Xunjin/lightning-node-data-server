@@ -11,7 +11,7 @@ reqwest = { version = "0.13.1", features = ["json"] }
 rust_decimal = { version = "1.39.0", features = ["macros"] }
 serde = {version = "1.0.228", features = ["derive"]}
 sqlx = { version = "0.8", features = [ "postgres", "runtime-tokio", "tls-rustls-ring-webpki", "time", "rust_decimal", "macros", "uuid" ] }
-time = { version = "0.3.45", features = ["serde-human-readable"] }
+time = { version = "0.3.47", features = ["serde-human-readable"] }
 tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = "0.7.18"
 tower-http = { version = "0.6.8", features = ["trace"] }
